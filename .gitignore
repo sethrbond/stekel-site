@@ -1,0 +1,16 @@
+# API key — never commit
+.env
+
+# Generated at build time
+node_modules/
+cache/
+
+# Build research artifacts (large, not needed to run)
+_harvest/
+
+# Large image corpus — GitHub can't hold 1.4GB; serve locally or via CDN
+assets/stekel/
+
+# Mac noise
+.DS_Store
+*.bak
