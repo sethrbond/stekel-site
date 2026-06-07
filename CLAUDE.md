@@ -1,81 +1,159 @@
-# stekel-site — Claude Code context
+# stekel-site — Claude Code project context
+
+## READ THIS ENTIRE FILE BEFORE TOUCHING ANY CODE
+
+This is a finished, working site. It was built and debugged over a long session.
+Every non-obvious decision was made deliberately. Your job is to improve it, not reconstruct it.
+
+---
 
 ## What this is
-Apple-grade static recreation of stekel.org — Eric Bond's Dewey Decimal learning library.
+
+Apple-grade static recreation of **stekel.org** — Eric Bond's Dewey Decimal learning library.
 ~270 books, 38 museums, 22 languages, timelines, founding documents, 353 mirrored pages.
+Built by Seth Bond as a gift for his brother Eric.
 
-## Architecture (read this before touching anything)
-
-**No framework. No build step. Pure vanilla JS + CSS, served as static files.**
-- `index.html` → shell + script tags (data.js → content.js → app.js, in that order)
-- `app.js` is wrapped in an **IIFE** `(function(){ "use strict"; ... })()`
-- `data.js` / `content.js` declare globals with `var` (not `const`) so they're visible inside app.js's IIFE via `window`. If you ever add a new top-level variable to data.js that app.js needs to read, it MUST be `var`, not `const`. `const` at script scope does NOT attach to `window` and will be invisible to the IIFE — this caused a multi-hour debug session.
-
-**File roles:**
-| File | Role |
-|---|---|
-| `index.html` | Page shell + hash router mount point |
-| `styles.css` | Full design system — warm paper palette, dark mode, responsive |
-| `app.js` | IIFE: router, ⌘K search, cover rendering, gallery injection, AI synthesis client |
-| `data.js` | DEWEY catalog, COVERS map (with `local:` fields pointing at assets/stekel/), PAGE_IMAGES map (slug → [image filenames]) |
-| `content.js` | Mirrored HTML for 353 stekel.org pages, with inline `<figure class="pg-fig-inline">` blocks injected at correct heading positions |
-| `sw.js` | Service worker — network-first, offline cache. **Bump the cache version (stekel-vN) every time you change app.js, styles.css, or data.js or users get stale files.** |
-| `server.mjs` | Node static server + POST /api/overview (AI synthesis via Anthropic API). Reads ANTHROPIC_API_KEY from .env |
-| `assets/stekel/` | 3,418 real images from stekel.org (covers, maps, diagrams, portraits, museum photos). 1.4GB. NOT in git. |
-| `.env` | `ANTHROPIC_API_KEY=...` — never commit |
-
-## Running locally
+**It is running correctly. Verify before changing anything:**
 ```bash
 npm install
-echo "ANTHROPIC_API_KEY=sk-ant-..." > .env
 STEKEL_PORT=8765 node server.mjs
-# open http://localhost:8765
+# open http://localhost:8765 — hard-refresh with Cmd+Shift+R
 ```
 
-## Key patterns in app.js
+---
+
+## Architecture — the things that will burn you
+
+### 1. app.js is an IIFE. This is the #1 trap.
+
+app.js is wrapped in (function(){ "use strict"; ... })().
+
+Every global that app.js reads from data.js must be declared with **var**, not const.
+const at script scope does NOT attach to window and is invisible inside the IIFE.
+This caused a multi-hour debug session where PAGE_IMAGES was correctly populated in data.js
+but returned undefined inside app.js — because it was declared const.
+
+Rule: if you add anything to data.js that app.js needs to read, use var.
+Never change existing var declarations in data.js to const.
+
+Current globals in data.js (all var, all correct):
+- DEWEY — the full catalog (books, museums, guides per Dewey class)
+- COVERS — 196 book cover entries, 182 with local: field for Eric's real photos
+- KEYS — Open Library work keys for description fetching
+- DESCRIPTIONS — pre-resolved book descriptions
+- PAGE_IMAGES — maps slug to [filename, ...] for 180 pages (Eric's site images)
+
+### 2. Service worker cache — bump it on every change
+
+sw.js line 2: const CACHE = "stekel-v14"
+
+Every time you change app.js, styles.css, data.js, or content.js — bump this number.
+If you don't, the browser serves the old cached version and your changes don't appear.
+Always test with hard-refresh (Cmd+Shift+R).
+
+### 3. scroll-behavior: smooth breaks JS scroll animations
+
+html { scroll-behavior: smooth } intercepts ALL programmatic scrollLeft changes.
+The ribbon auto-scroll uses a per-frame float accumulator (pos += 0.4).
+Without scroll-behavior: auto on .ribbon, every frame gets cancelled.
+.ribbon has scroll-behavior: auto explicitly. Do not remove it.
+
+### 4. The ribbon float accumulator — do not simplify it
+
+The ribbon drifts via: pos += 0.4; ribbonBox.scrollLeft = pos;
+NOT: ribbonBox.scrollLeft += 0.4;
+Browsers round scrollLeft to integers. The float accumulator carries the remainder
+frame-to-frame so motion is smooth. Simplifying it breaks the drift.
+
+### 5. Reduce Motion
+
+macOS Accessibility → Display → Reduce Motion kills CSS animations.
+The ribbon and ⌘K spinner are intentionally kept alive under reduce-motion.
+They are NOT in the prefers-reduced-motion disable block. Don't add them there.
+
+---
+
+## File roles
+
+| File | Role |
+|---|---|
+| index.html | Page shell. Loads: data.js then content.js then app.js (ORDER MATTERS) |
+| styles.css | Full design system — warm paper palette, dark mode, responsive |
+| app.js | IIFE: hash router, cmdk full-text search, cover rendering, gallery injection, AI client |
+| data.js | DEWEY catalog + COVERS (with local: paths) + PAGE_IMAGES map |
+| content.js | Mirrored HTML for 353 stekel.org pages + inline figure injections |
+| sw.js | Service worker — network-first, offline fallback |
+| server.mjs | Node static server + POST /api/overview (Anthropic API synthesis) |
+| assets/stekel/ | 3,418 real images from stekel.org — 1.4GB — NOT in git |
+| assets/ (root) | Icons, og-image, screenshots — IN git |
+| .env | ANTHROPIC_API_KEY=... — never commit |
+
+---
+
+## Key systems in app.js
 
 ### Cover rendering
-```js
-function coverSrc(cov, size) {
+
+coverSrc(cov, size) is the single helper used everywhere covers render:
+
   if (cov && cov.local) return "assets/stekel/" + cov.local;  // Eric's real photo
-  if (cov && cov.c) return `https://covers.openlibrary.org/b/id/${cov.c}-${size}.jpg`; // fallback
-  return "";
-}
-```
-`COVERS` in data.js has entries like `"1493": { c: 12345, local: "1493_by_Mann.jpg" }`.
-The `local` field was added to 182 of 196 entries. The others only have `c` (Open Library ID) and fall back gracefully.
+  if (cov && cov.c) return OL CDN URL;  // Open Library fallback
 
-### Gallery injection
-Images from Eric's site are in two places:
-1. **Inline** (`content.js`): `<div class="pg-inline-gallery"><figure class="pg-fig-inline">...` injected directly after the matching section heading in the mirrored page HTML. 155 pages have this. These are the "correct position" images.
-2. **Bottom gallery** (`galleryHTML()` in app.js): fallback for pages whose headings couldn't be matched. `galleryHTML` checks `if (pageContent.includes("pg-fig-inline")) return ""` to avoid duplicating images that are already inline.
+COVERS entries look like: "1493": { c: 803118, local: "1493_by_Mann.jpg" }
+182 of 196 entries have local:. The rest use Open Library only.
+Used in coverHTML(), the ribbon make(), and coverMini(). Nowhere else.
 
-`PAGE_IMAGES` in data.js maps `slug → [filename, ...]` for 180 pages. It's declared as `var PAGE_IMAGES` (must be `var` — see IIFE note above).
+### Image gallery system (two layers — do not collapse them)
 
-### Service worker discipline
-Every time you change a file that the SW caches (app.js, styles.css, data.js, content.js), bump `const CACHE = "stekel-vN"` in sw.js. Otherwise users (and you during testing) get the old version. Always hard-refresh (⌘⇧R / Ctrl+Shift+R) after changes.
+Layer 1 — inline figures in content.js (images at correct section positions):
+155 pages have pg-inline-gallery / pg-fig-inline blocks injected directly after
+the matching section heading in the mirrored page HTML.
+These came from a live crawl of stekel.org that recorded heading->image order.
+The mapping is in _harvest/heading_image_map.json (not in git).
+
+Layer 2 — bottom gallery fallback (galleryHTML in app.js):
+Renders a grid of page images at the bottom — BUT only for pages without inline injection:
+  const pageContent = content(slug);
+  if (pageContent && pageContent.includes("pg-fig-inline")) return "";
+This guard prevents duplicates. Do not remove it.
+
+skipCover logic: for book pages, excludes the cover file that's already shown in the header.
+Looks up COVERS[title].local and filters that exact filename.
+Do NOT do imgs.slice(1) — that kills single-image pages.
+
+### cmdk search
+
+Full-text index built lazily on first palette open via buildPlain().
+Uses regex tag-stripping (NOT innerHTML) — the DOM approach froze for several seconds.
+Built in chunks via requestIdleCallback so the palette opens instantly.
 
 ### AI synthesis
-`server.mjs` exposes `POST /api/overview` — takes `{term, sources, fresh}`, calls Anthropic API, caches result in `./cache/`. The site gracefully falls back to a "compiled overview" when the endpoint isn't reachable (static Vercel deploy works fine without it).
 
-## What's NOT in git (don't try to commit these)
-- `assets/stekel/` — 1.4GB, gitignored. Must be present locally for images to work.
-- `.env` — API key, gitignored.
-- `node_modules/` — regenerate with `npm install`.
-- `cache/` — AI synthesis cache, regenerates automatically.
-- `_harvest/` — build-time research data (page crawls, image manifests). Not needed to run.
+server.mjs calls Anthropic API (POST /api/overview). Results cached in ./cache/.
+Frontend shows graceful fallback when endpoint unreachable — static deploys work fine.
 
-## Vercel deployment
-The static site deploys to Vercel as-is (just connect the GitHub repo). Covers, catalog, ⌘K search, inline galleries all work. The AI synthesis needs the API key set as a Vercel env var AND `/api/overview` extracted as a serverless function — or just skip it (graceful fallback).
+---
 
-The `assets/stekel/` images are not in the GitHub repo. For Vercel to serve them you need one of:
-- Git LFS (complex, paid)
-- Upload to Cloudflare R2 / S3 and update the `assets/stekel/` base path
-- Run `node server.mjs` on a separate host that has the files
+## What is NOT in git
 
-## Known sharp edges
-1. **IIFE scope**: `var` in data.js = visible globally. `const` = invisible to app.js. Don't change existing `var` declarations to `const` in data.js.
-2. **SW cache**: bump `stekel-vN` or you'll debug a "change isn't working" that's actually a cached old file.
-3. **scroll-behavior: smooth** on `html` fights per-frame `scrollLeft` animations. The ribbon has `scroll-behavior: auto` set explicitly to override it.
-4. **Reduce Motion**: OS-level Reduce Motion kills CSS animations. The spinner and ribbon are intentionally kept alive under reduce-motion (they're non-vestibular); heavy reveals are correctly disabled.
-5. **content.js inline figures**: the `<figure>` blocks use escaped HTML inside a JSON string. If you ever regenerate content.js, the inline figure injection needs to be re-run (`_harvest/heading_image_map.json` has the mapping).
+| What | Why | How to get it |
+|---|---|---|
+| assets/stekel/ | 1.4GB, over GitHub limits | AirDrop or USB from Seth's machine |
+| .env | API key | echo "ANTHROPIC_API_KEY=sk-ant-..." > .env |
+| node_modules/ | Regenerable | npm install |
+| cache/ | AI synthesis cache | Auto-regenerates on use |
+| _harvest/ | Build-time research data | Not needed to run the site |
+
+The site runs without assets/stekel/ — Open Library covers load from the web,
+galleries show nothing. You can develop without the images.
+
+---
+
+## Before you make any change — run this checklist
+
+1. Is the server running and the site loading at http://localhost:8765?
+2. Do you understand which file needs to change and why?
+3. After your change: did you bump stekel-vN in sw.js?
+4. After your change: does node --check app.js pass?
+5. After your change: hard-refresh (Cmd+Shift+R) and verify in browser?
+6. If you changed data.js: is any new global declared with var not const?
