@@ -1,5 +1,14 @@
 # stekel-site — Claude Code project context
 
+## RULE NUMBER ONE (Seth, Oct 7 2026, 10:34 PM PT, his exact words)
+
+**do what the fuck i say when i say it.**
+
+Seth, verbatim: "do what the fuck i say when i tell you to do it. period. no fucking questions. number one rule ... do what the fuck i say when i say it. ... you dont fucking stop, untik youve done what i ask for. ever again."
+
+This is the number one rule. It outranks every other rule in this file. When Seth tells you to do something, do it then, with no questions, and do not stop until it is done.
+
+
 ## READ THIS ENTIRE FILE BEFORE TOUCHING ANY CODE
 
 This is a finished, working site. It was built and debugged over a long session.
